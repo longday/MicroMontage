@@ -2,8 +2,9 @@
 // @ts-nocheck
 import { closeSync, existsSync, openSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { parseEnv } from 'node:util';
 
-const help = `Brioi · GPT Image 2 · Bun with OS credential storage
+const help = `Brioi · GPT Image 2
   bun tools/providers/brioi.ts key                   Validate and store once (macOS: pbpaste | bun tools/providers/brioi.ts key)
   bun tools/providers/brioi.ts models                List model IDs available to this key
   bun tools/providers/brioi.ts edit JPEG PROMPT_FILE WIDTHxHEIGHT OUTPUT.png [--submit]
@@ -13,7 +14,15 @@ const help = `Brioi · GPT Image 2 · Bun with OS credential storage
 edit is an offline plan unless --submit is present. --submit uploads one JPEG and
 prompt directly, incurs one paid request and writes OUTPUT.png.task. Keep this
 receipt to resume with fetch. Never resubmit an uncertain request without checking
-billing. Credentials: BRIOI_API_KEY or OS service MicroMontage/brioi, account api-key.`;
+billing.
+
+Credentials (first configured source wins):
+  1. Copy .env.example to .env in this checkout's root and set BRIOI_API_KEY.
+     This plaintext file is read relative to the script, not the working directory.
+  2. BRIOI_API_KEY in the process environment. Use bun --no-env-file before the
+     script path to prevent Bun auto-loading other .env files from the launch directory.
+  3. Pipe a key to the key command for macOS Keychain, Windows Credential Manager
+     or Linux Secret Service (libsecret). Service MicroMontage/brioi, account api-key.`;
 const entry = { service: 'MicroMontage/brioi', name: 'api-key' };
 const model = 'gpt-image-2';
 const edits = '/images/async/edits';
@@ -48,7 +57,11 @@ const main = async ([command, ...args]) => {
     await Bun.secrets.set({ ...entry, value });
     return 'Brioi credential saved';
   }
-  const getKey = async () => process.env.BRIOI_API_KEY ?? await Bun.secrets.get(entry);
+  const getKey = async () => {
+    const file = Bun.file(resolve(import.meta.dir, '../../.env'));
+    const config = await file.exists() ? parseEnv(await file.text()) : {};
+    return config.BRIOI_API_KEY ?? process.env.BRIOI_API_KEY ?? await Bun.secrets.get(entry);
+  };
   if (command === 'models' && !args.length) return models(await getKey());
   const edit = command === 'edit';
   check(edit ? args.length === 4 || (args.length === 5 && args[4] === '--submit') :

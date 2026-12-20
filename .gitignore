@@ -1,6 +1,7 @@
 # Publish only explicitly listed toolkit files.
 *
 !/.gitignore
+!/.env.example
 !/AGENTS.md
 !/tools/
 !/tools/montage.ts
