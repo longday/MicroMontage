@@ -9,6 +9,7 @@
 !/models/image.md
 !/tools/
 !/tools/montage.ts
+!/tools/resolve.py
 !/tools/providers/
 !/tools/providers/brioi.ts
 /projects/
