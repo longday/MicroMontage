@@ -3,6 +3,10 @@
 !/.gitignore
 !/.env.example
 !/AGENTS.md
+!/models/
+!/models/selection.md
+!/models/video.md
+!/models/image.md
 !/tools/
 !/tools/montage.ts
 !/tools/providers/

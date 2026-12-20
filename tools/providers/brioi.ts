@@ -4,7 +4,19 @@ import { closeSync, existsSync, openSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseEnv } from 'node:util';
 
-const help = `Brioi · GPT Image 2
+const pricingHelp = `Public Brioi estimates (GET only, no key or uploads)
+  bun --no-env-file tools/providers/brioi.ts pricing MODEL
+  bun --no-env-file tools/providers/brioi.ts pricing ITEM [ITEM ...]
+  Video ITEM: MODEL:RESOLUTION:USED_SECONDS:VIDEO_INPUT_SECONDS:COUNT
+  Image ITEM: MODEL:TIER:COUNT (e.g. 4k, or single for capped one-image requests)
+  Example: pricing kling-4.0:1080p:2:3:2 kling-4.5-preview:1080p:5:0:1
+  Example: pricing gpt-image-2:4k:4 gpt-image-2.6-flare:single:1
+COUNT includes retries. Short video outputs round up to the route minimum.
+Kling uses the value route. Standard audio terms only; no separate audio,
+finalization, account credits or discounts. Verify the route before paying.`;
+
+const help = `Brioi · pricing and GPT Image 2
+  bun tools/providers/brioi.ts pricing --help        Public rates and batch estimates
   bun tools/providers/brioi.ts key                   Validate and store once (macOS: pbpaste | bun tools/providers/brioi.ts key)
   bun tools/providers/brioi.ts models                List model IDs available to this key
   bun tools/providers/brioi.ts edit JPEG PROMPT_FILE WIDTHxHEIGHT OUTPUT.png [--submit]
@@ -47,8 +59,79 @@ const models = async key => {
   return data.map(item => item.id).filter(id => typeof id === 'string').sort();
 };
 
+const videoLimits: Record<string, [number, number]> = {
+  'kling-4.0': [3, 30], 'kling-4.5-preview': [4, 45],
+  'wan3.0-video': [4, 30], 'wan3.0-video-prime': [4, 30],
+};
+
+const quote = (models, item) => {
+  const fields = item.split(':');
+  const [id, tier] = fields;
+  const row = models.find(m => m.id === id);
+  check(row, `Unknown Brioi model: ${id}`);
+  const count = Number(fields.at(-1));
+  check(Number.isSafeInteger(count) && count > 0, `${id}: expected a positive count`);
+  if (row.billing === 'capped_image_tokens') {
+    check(fields.length === 3 && tier === 'single', `${id}: expected single:COUNT`);
+    return { id, tier, count, units: count, low: row.outputFloorPerRequestCny, high: row.capPerImageCny };
+  }
+  if (row.billing === 'per_call' && row.category === 'image') {
+    check(fields.length === 3 && /^\d+k$/.test(tier), `${id}: expected image tier like 4k`);
+    const rate = row.perCallTiersCny?.find(t => t.label.split('（')[0].toLowerCase() === tier)?.priceCny;
+    check(rate, `${id}: no exact ${tier} image rate`);
+    return { id, tier, count, units: count, low: rate, high: rate };
+  }
+  const limits = videoLimits[id];
+  check(limits && row.billing === 'per_second', `${id}: no verified pricing rule; use pricing ${id} for published rates`);
+  check(fields.length === 5 && /^\d+p$/.test(tier), `${id}: expected resolution, used seconds, input seconds and count`);
+  const [used, input] = fields.slice(2, 4).map(Number);
+  const [min, max] = limits;
+  check(used > 0 && used <= max && /^\d+(\.\d+)?$/.test(fields[2]), `${id}: expected 0 < used seconds <= ${max}`);
+  check(/^\d+(\.\d+)?$/.test(fields[3]) && Number.isFinite(input), `${id}: invalid video input seconds`);
+  check(id !== 'kling-4.5-preview' || input === 0, `${id}: video input not supported`);
+  const wan = id.startsWith('wan');
+  check(!wan || input <= 15, `${id}: maximum 15 input seconds`);
+  const rate = row.perSecondCny?.[tier];
+  check(rate, `${id}: no exact ${tier} video rate`);
+  const output = Math.max(min, Math.ceil(used));
+  return { id, tier, count, used, input, output, units: count * (output + (wan ? input : 0)), low: rate, high: rate };
+};
+
+const pricing = async args => {
+  if (!args.length || args[0] === '--help') return pricingHelp;
+  const source = 'https://brioi.com/pricing/data.json';
+  const response = await fetch(source, { redirect: 'error', signal: AbortSignal.timeout(15000) });
+  check(response.ok, `Brioi pricing HTTP ${response.status}`);
+  const { provider, currency, asOfDate, syncedAt, usdExchangeRate, models } = await response.json();
+  const positive = n => Number.isFinite(n) && n > 0;
+  check(provider === 'Brioi' && currency === 'CNY' && positive(usdExchangeRate) && Array.isArray(models)
+    && /^\d{4}-\d{2}-\d{2}$/.test(asOfDate), 'Invalid Brioi pricing feed');
+  const info = { source, asOfDate, syncedAt, cnyPerUsd: usdExchangeRate };
+  if (args.length === 1 && !args[0].includes(':')) {
+    const published = models.find(m => m.id === args[0]);
+    check(published, `Unknown Brioi model: ${args[0]}`);
+    return { ...info, published };
+  }
+  const age = Date.now() - Date.parse(syncedAt);
+  check(age >= -300000 && age <= 48 * 3600000, 'Stale or invalid Brioi sync time; verify rates manually');
+  const money = n => Number(n.toFixed(6));
+  const amounts = (low, high) => ({
+    cny: [money(low), money(high)], usd: [money(low / usdExchangeRate), money(high / usdExchangeRate)],
+  });
+  let min = 0, max = 0;
+  const items = args.map(item => {
+    const { low, high, units, ...details } = quote(models, item);
+    check(positive(low) && positive(high) && low <= high && positive(units * high), `Invalid price: ${item}`);
+    min += units * low;
+    max += units * high;
+    return { ...details, billedUnits: units, unitCny: [low, high], ...amounts(units * low, units * high) };
+  });
+  return { ...info, estimateOnly: true, items, total: amounts(min, max) };
+};
+
 const main = async ([command, ...args]) => {
   if (!command || command === '--help') return help;
+  if (command === 'pricing') return pricing(args);
   if (command === 'key') {
     check(!args.length && !process.stdin.isTTY, 'Pipe the key through stdin, not argv');
     const value = (await Bun.stdin.text()).trim();
