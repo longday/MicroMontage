@@ -1,5 +1,7 @@
 # Publish only explicitly listed toolkit files.
 *
 !/.gitignore
+!/AGENTS.md
 !/montage.ts
+!/brioi.ts
 /projects/
