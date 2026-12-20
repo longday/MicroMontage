@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // @ts-nocheck
-import { closeSync, existsSync, openSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, linkSync, openSync, unlinkSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseEnv } from 'node:util';
 
@@ -212,6 +212,35 @@ const videoPlan = async (source, planPath) => {
   return { ark, params, file, seconds, audio: streams.some(s => s.codec_type === 'audio') };
 };
 
+const download = async (url, headers, output, video) => {
+  const signal = AbortSignal.timeout(video ? 600000 : 90000);
+  const response = await fetch(url, { headers, redirect: 'error', signal }).catch(() => null);
+  check(response, 'Cannot connect to media storage; resume with fetch');
+  check(response.ok && response.body, `Media HTTP ${response.status}`);
+  const temp = `${output}.${crypto.randomUUID()}.part`;
+  const fd = openSync(temp, 'wx', 0o600);
+  try {
+    let received = 0;
+    try {
+      for await (const chunk of response.body) {
+        writeFileSync(fd, chunk);
+        received += chunk.byteLength;
+      }
+    } catch (error) {
+      const reason = signal.aborted ? 'timeout' : error.code ?? 'stream interrupted';
+      throw new Error(`Download ${reason} after ${received} bytes; resume with fetch`);
+    }
+    const length = response.headers.get('content-length');
+    if (length && !response.headers.has('content-encoding')) check(received === Number(length), 'Incomplete download; resume with fetch');
+    const header = Buffer.from(await Bun.file(temp).slice(0, 8).arrayBuffer());
+    check(video ? header.toString('ascii', 4) === 'ftyp' : header.toString('hex') === '89504e470d0a1a0a', 'Invalid media signature');
+    linkSync(temp, output);
+  } finally {
+    closeSync(fd);
+    unlinkSync(temp);
+  }
+};
+
 const main = async ([command, ...args]) => {
   if (!command || command === '--help') return help;
   if (command === 'pricing') return pricing(args);
@@ -292,11 +321,7 @@ const main = async ([command, ...args]) => {
       const url = URL.parse(ark ? job.content?.video_url : video ? job.metadata?.url ?? job.result_url : job.images?.[0]?.url);
       check(url?.protocol === 'https:' && !url.username && !url.password, 'Expected HTTPS result URL');
       const headers = video && url.href === `https://vip.brioi.com/v1/videos/${id}/content` ? { Authorization: `Bearer ${key}` } : {};
-      const bytes = await fetch(url, { headers, redirect: 'error', signal: AbortSignal.timeout(90000) })
-        .then(response => response.ok ? response.arrayBuffer() : null).catch(() => null);
-      const header = bytes && Buffer.from(bytes, 0, Math.min(8, bytes.byteLength));
-      check(header && (video ? header.toString('ascii', 4) === 'ftyp' : header.toString('hex') === '89504e470d0a1a0a'), 'Download failed or invalid media');
-      writeFileSync(output, new Uint8Array(bytes), { flag: 'wx', mode: 0o600 });
+      await download(url, headers, output, video);
       return { output, task_id: id, cost, completionTokens };
     }
     check(Date.now() < deadline, 'Still processing; resume with fetch');
