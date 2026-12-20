@@ -1,3 +1,5 @@
-# Publish only explicitly listed toolkit files. Keep productions outside this checkout.
+# Publish only explicitly listed toolkit files.
 *
 !/.gitignore
+!/montage.ts
+/projects/
