@@ -15,18 +15,23 @@ COUNT includes retries. Short video outputs round up to the route minimum.
 Kling uses the value route. Standard audio terms only; no separate audio,
 finalization, account credits or discounts. Verify the route before paying.`;
 
-const help = `Brioi · pricing and GPT Image 2
+const help = `Brioi · pricing, GPT Image 2 and Kling 4.0
   bun tools/providers/brioi.ts pricing --help        Public rates and batch estimates
   bun tools/providers/brioi.ts key                   Validate and store once (macOS: pbpaste | bun tools/providers/brioi.ts key)
   bun tools/providers/brioi.ts models                List model IDs available to this key
   bun tools/providers/brioi.ts edit JPEG PROMPT_FILE WIDTHxHEIGHT OUTPUT.png [--submit]
-  bun tools/providers/brioi.ts status OUTPUT.png     Check the saved task without submitting
-  bun tools/providers/brioi.ts fetch OUTPUT.png      Wait for and download the saved task
+  bun tools/providers/brioi.ts video INPUT.mp4 PLAN.json OUTPUT.mp4 [--submit]
+  bun tools/providers/brioi.ts status OUTPUT.png|OUTPUT.mp4    Check the saved task
+  bun tools/providers/brioi.ts fetch OUTPUT.png|OUTPUT.mp4     Resume and download
 
-edit is an offline plan unless --submit is present. --submit uploads one JPEG and
-prompt directly, incurs one paid request and writes OUTPUT.png.task. Keep this
-receipt to resume with fetch. Never resubmit an uncertain request without checking
-billing.
+video requires ffprobe, a 3–30 s MP4 (up to 150 MB) and a JSON object:
+  {"model":"kling-4.0","resolution":"1080p","aspect_ratio":"9:16","duration":3,"prompt":"..."}
+Use 720p or 1080p, 16:9/9:16/1:1/21:9 and 3–30 whole output seconds.
+edit and video are offline plans until --submit. That flag shares the input
+(including audio and metadata) and prompt and submits one paid request.
+Video upload creates a public-by-link URL for 20h; storage expires after 24h.
+The key's routing policy controls the rate. Check pricing and permissions first.
+Keep OUTPUT.task for status/fetch. Never retry uncertain billing automatically.
 
 Credentials (first configured source wins):
   1. Copy .env.example to .env in this checkout's root and set BRIOI_API_KEY.
@@ -45,7 +50,9 @@ const check = (ok, message) => {
 const api = async (key, path, body?) => {
   check(key && !/\s/.test(key), 'Missing or malformed Brioi credential');
   const response = await fetch(`https://vip.brioi.com/v1${path}`, {
-    method: body ? 'POST' : 'GET', body, headers: { Authorization: `Bearer ${key}` },
+    method: body ? 'POST' : 'GET',
+    body: body && !(body instanceof FormData) ? JSON.stringify(body) : body,
+    headers: { Authorization: `Bearer ${key}`, ...(body && !(body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}) },
     redirect: 'error', signal: AbortSignal.timeout(60000),
   }).catch(() => null);
   check(response, body ? 'Submission uncertain. Check Brioi before retrying.' : 'Brioi unreachable');
@@ -129,6 +136,52 @@ const pricing = async args => {
   return { ...info, estimateOnly: true, items, total: amounts(min, max) };
 };
 
+const submit = async (key, receipt, path, body) => {
+  // An empty reservation blocks repeat charges when the POST outcome is unknown.
+  const fd = openSync(receipt, 'wx', 0o600);
+  try {
+    const job = await api(key, path, body);
+    const task_id = job.task_id ?? job.id;
+    check(typeof task_id === 'string' && /^[\w-]+$/.test(task_id), 'Missing task ID; check Brioi before retrying');
+    writeFileSync(fd, task_id);
+    return { task_id, receipt };
+  } finally {
+    closeSync(fd);
+  }
+};
+
+const uploadVideo = async (key, file) => {
+  const { data } = await api(key, '/media/upload', { content_type: 'video/mp4', size: file.size });
+  const target = URL.parse(data?.upload_url);
+  const ref = URL.parse(data?.url);
+  check(data?.upload_method === 'PUT' && target?.protocol === 'https:' && !target.username && !target.password &&
+    ref?.origin === 'https://media.brioi.com' && !ref.username && !ref.password &&
+    data.size === file.size && data.content_type === 'video/mp4', 'Invalid video upload ticket');
+  const response = await fetch(target, {
+    method: 'PUT', body: file, headers: data.upload_headers, redirect: 'error', signal: AbortSignal.timeout(120000),
+  }).catch(() => null);
+  check(response?.ok, 'Video upload failed; generation not submitted');
+  return ref.href;
+};
+
+const videoPlan = async (source, planPath) => {
+  const fields = await Bun.file(planPath).json();
+  const { model, resolution, aspect_ratio, duration, prompt } = fields;
+  check(model === 'kling-4.0' && Object.keys(fields).length === 5, 'Expected only Kling 4.0 fields shown in --help');
+  check(['720p', '1080p'].includes(resolution) && ['16:9', '9:16', '1:1', '21:9'].includes(aspect_ratio), 'Invalid video resolution or aspect ratio');
+  const [min, max] = videoLimits[model];
+  check(Number.isInteger(duration) && duration >= min && duration <= max, 'Invalid output duration');
+  check(typeof prompt === 'string' && prompt.trim() && prompt.length <= 11000, 'Invalid video prompt');
+  const file = Bun.file(resolve(source));
+  check(file.size > 0 && file.size <= 150000000 && await file.slice(4, 8).text() === 'ftyp', 'Expected MP4 up to 150 MB');
+  const probe = Bun.spawnSync(['ffprobe', '-v', 'error', '-show_entries', 'stream=codec_type:format=duration', '-of', 'json', resolve(source)]);
+  check(probe.success, 'Cannot probe input video');
+  const { streams, format } = JSON.parse(probe.stdout.toString());
+  const seconds = Number(format.duration);
+  check(streams.some(s => s.codec_type === 'video') && seconds >= 3 && seconds <= 30, 'Expected 3–30 seconds of video');
+  return { fields, file, seconds, audio: streams.some(s => s.codec_type === 'audio') };
+};
+
 const main = async ([command, ...args]) => {
   if (!command || command === '--help') return help;
   if (command === 'pricing') return pricing(args);
@@ -146,14 +199,26 @@ const main = async ([command, ...args]) => {
     return config.BRIOI_API_KEY ?? process.env.BRIOI_API_KEY ?? await Bun.secrets.get(entry);
   };
   if (command === 'models' && !args.length) return models(await getKey());
-  const edit = command === 'edit';
-  check(edit ? args.length === 4 || (args.length === 5 && args[4] === '--submit') :
+  const creating = command === 'edit' || command === 'video';
+  const paid = creating && args.at(-1) === '--submit';
+  if (paid) args.pop();
+  check(creating ? args.length === (command === 'edit' ? 4 : 3) :
     ['fetch', 'status'].includes(command) && args.length === 1, help);
-  const output = resolve(args[edit ? 3 : 0]);
-  check(output.endsWith('.png'), 'Output must end in .png');
+  const output = resolve(args.at(-1));
+  const video = output.endsWith('.mp4');
+  check((video || output.endsWith('.png')) && (!creating || video === (command === 'video')), 'Expected .mp4 for video or .png for image');
   const receipt = `${output}.task`;
   if (command !== 'status') check(!existsSync(output), 'Output already exists');
-  if (edit) {
+  if (creating) check(!existsSync(receipt), 'Receipt exists; use status or fetch');
+  if (command === 'video') {
+    const { fields, file, seconds, audio } = await videoPlan(args[0], args[1]);
+    if (!paid) return { ...fields, bytes: file.size, seconds, audio, output, submitted: false };
+    const key = await getKey();
+    check((await models(key)).includes(fields.model), 'Kling 4.0 unavailable for this key');
+    const url = await uploadVideo(key, file);
+    return submit(key, receipt, '/videos', { ...fields, ref: [{ type: 'video', url }] });
+  }
+  if (command === 'edit') {
     const [source, promptPath, size] = args;
     const [w, h] = size.split('x').map(Number);
     check(/^\d+x\d+$/.test(size) && w % 16 === 0 && h % 16 === 0 && Math.max(w,h) <= Math.min(3840, 3 * Math.min(w,h)) && w*h >= 655360 && w*h <= 8294400, 'Invalid Brioi dimensions');
@@ -161,46 +226,42 @@ const main = async ([command, ...args]) => {
     check(Buffer.from(await image.slice(0, 3).arrayBuffer()).equals(Buffer.from([255, 216, 255])), 'Expected JPEG input');
     const prompt = (await Bun.file(promptPath).text()).trim();
     check(prompt.length, 'Empty prompt');
-    check(!existsSync(receipt), 'Receipt exists; use status or fetch');
     const fields = { model, size, quality: 'high', n: '1', output_format: 'png' };
-    if (!args[4]) return { ...fields, bytes: image.size, output, submitted: false };
+    if (!paid) return { ...fields, bytes: image.size, output, submitted: false };
     const key = await getKey();
     check((await models(key)).includes(model), 'GPT Image 2 unavailable for this key');
     const body = new FormData();
     for (const [name, value] of Object.entries(fields)) body.set(name, value);
     body.set('prompt', prompt);
     body.set('image[]', image, 'reference.jpg');
-    // Keep an empty reservation on uncertain submission to prevent duplicate charges.
-    const fd = openSync(receipt, 'wx', 0o600);
-    try {
-      const { task_id } = await api(key, edits, body);
-      check(typeof task_id === 'string' && /^[\w-]+$/.test(task_id), 'Missing task ID; check Brioi before retrying');
-      writeFileSync(fd, task_id);
-      return { task_id, receipt };
-    } finally {
-      closeSync(fd);
-    }
+    return submit(key, receipt, edits, body);
   }
   const id = (await Bun.file(receipt).text()).trim();
   check(/^[\w-]+$/.test(id), 'No confirmed task ID. Check Brioi before retrying.');
   const key = await getKey();
   const deadline = Date.now() + 600000;
   while (true) {
-    const { status, images } = await api(key, `${edits}/${id}`);
-    check(['SUBMITTED', 'IN_PROGRESS', 'SUCCESS', 'FAILURE'].includes(status), 'Unknown task state');
-    if (command === 'status') return { task_id: id, status };
-    check(status !== 'FAILURE', 'Image edit failed; check the task in Brioi');
-    if (status === 'SUCCESS') {
-      const url = URL.parse(images?.[0]?.url);
-      check(url?.protocol === 'https:' && !url.username && !url.password, 'Expected HTTPS image URL');
-      const bytes = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(60000) })
+    const job = await api(key, `${video ? '/videos' : edits}/${id}`);
+    const { status } = job;
+    const states = video ? ['queued', 'in_progress', 'processing', 'pending', 'completed', 'failed'] :
+      ['SUBMITTED', 'IN_PROGRESS', 'SUCCESS', 'FAILURE'];
+    check(states.includes(status), 'Unknown task state');
+    const cost = video && Number.isFinite(job.cost) ? job.cost : undefined;
+    if (command === 'status') return { task_id: id, status, cost };
+    check(status !== (video ? 'failed' : 'FAILURE'), 'Generation failed; check the task in Brioi');
+    if (status === (video ? 'completed' : 'SUCCESS')) {
+      const url = URL.parse(video ? job.metadata?.url ?? job.result_url : job.images?.[0]?.url);
+      check(url?.protocol === 'https:' && !url.username && !url.password, 'Expected HTTPS result URL');
+      const headers = video && url.href === `https://vip.brioi.com/v1/videos/${id}/content` ? { Authorization: `Bearer ${key}` } : {};
+      const bytes = await fetch(url, { headers, redirect: 'error', signal: AbortSignal.timeout(90000) })
         .then(response => response.ok ? response.arrayBuffer() : null).catch(() => null);
-      check(bytes && Buffer.from(bytes, 0, Math.min(8, bytes.byteLength)).toString('hex') === '89504e470d0a1a0a', 'Download failed or not PNG');
+      const header = bytes && Buffer.from(bytes, 0, Math.min(8, bytes.byteLength));
+      check(header && (video ? header.toString('ascii', 4) === 'ftyp' : header.toString('hex') === '89504e470d0a1a0a'), 'Download failed or invalid media');
       writeFileSync(output, new Uint8Array(bytes), { flag: 'wx', mode: 0o600 });
-      return { output, task_id: id };
+      return { output, task_id: id, cost };
     }
     check(Date.now() < deadline, 'Still processing; resume with fetch');
-    await Bun.sleep(4000);
+    await Bun.sleep(video ? 15000 : 4000);
   }
 };
 
