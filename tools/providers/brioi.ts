@@ -9,6 +9,7 @@ const pricingHelp = `Public Brioi estimates (GET only, no key or uploads)
   bun --no-env-file tools/providers/brioi.ts pricing ITEM [ITEM ...]
   Video ITEM: MODEL:RESOLUTION:USED_SECONDS:VIDEO_INPUT_SECONDS:COUNT
   Image ITEM: MODEL:TIER:COUNT (e.g. 4k, or single for capped one-image requests)
+  Text to audio ITEM: seed-audio-1.5:text:SECONDS:COUNT (actual seconds rounded up)
   Example: pricing kling-4.0:1080p:2:3:2 kling-4.5-preview:1080p:5:0:1
   Example: pricing gpt-image-2:4k:4 gpt-image-2.6-flare:single:1
 COUNT includes retries. Short video outputs round up to the route minimum.
@@ -17,15 +18,21 @@ finalization, account credits or discounts. Verify the route before paying.`;
 
 const arkTasks = '/api/v3/contents/generations/tasks';
 const arkModel = 'doubao-seedance-2-6-261215';
-const help = `Brioi · pricing, GPT Image 2, Kling 4.0 and Seedance 2.6 Edit
+const audioModel = 'seed-audio-1.5';
+const audioTasks = '/audios/generations';
+const help = `Brioi · pricing, GPT Image 2, Kling 4.0, Seedance 2.6 Edit and Seed Audio
   bun tools/providers/brioi.ts pricing --help        Public rates and batch estimates
   bun tools/providers/brioi.ts key                   Validate and store once (macOS: pbpaste | bun tools/providers/brioi.ts key)
   bun tools/providers/brioi.ts models                List model IDs available to this key
   bun tools/providers/brioi.ts edit JPEG PROMPT_FILE WIDTHxHEIGHT OUTPUT.png [--submit]
   bun tools/providers/brioi.ts video INPUT.mp4 PLAN.json OUTPUT.mp4 [--submit]
   bun tools/providers/brioi.ts frames FIRST.jpg LAST.jpg PLAN.json OUTPUT.mp4 [--submit]
-  bun tools/providers/brioi.ts status OUTPUT.png|OUTPUT.mp4    Check the saved task
-  bun tools/providers/brioi.ts fetch OUTPUT.png|OUTPUT.mp4     Resume and download
+  bun tools/providers/brioi.ts audio PROMPT_FILE SECONDS OUTPUT.wav [--submit]
+  bun tools/providers/brioi.ts status OUTPUT.png|OUTPUT.mp4|OUTPUT.wav    Check the saved task
+  bun tools/providers/brioi.ts fetch OUTPUT.png|OUTPUT.mp4|OUTPUT.wav     Resume and download
+
+audio: Seed Audio 1.5, text only, 48 kHz WAV. Request 1–360 seconds.
+Duration is a hint, not a spending limit. Actual output is billed by started second.
 
 video requires ffprobe, an MP4 and a JSON plan. Model selects the endpoint.
 Kling reference (3–30 s, up to 150 MB):
@@ -36,7 +43,7 @@ Seedance Ark Edit (4–30 s, up to 200 MiB, 720p/1080p/4k):
   {"model":"${arkModel}","resolution":"1080p","prompt":"Edit @video1 ..."}
 Ark uses adaptive framing, automatic duration, provider-default audio and no watermark.
 Input and output count toward token billing; status/fetch report usage if available.
-edit, video and frames are offline plans until --submit. That flag shares the input
+edit, video, frames and audio are offline plans until --submit. That flag shares the input
 (including audio and metadata) and prompt and submits one paid request.
 Video and keyframe uploads create public-by-link URLs for 20h; storage expires after 24h.
 The key's routing policy controls the rate. Check pricing and permissions first.
@@ -106,6 +113,12 @@ const quote = (models, item) => {
     const rate = row.perCallTiersCny?.find(t => t.label.split('（')[0].toLowerCase() === tier)?.priceCny;
     check(rate, `${id}: no exact ${tier} image rate`);
     return { id, tier, count, units: count, low: rate, high: rate };
+  }
+  if (id === audioModel && row.billing === 'per_second') {
+    const seconds = Number(fields[2]);
+    check(fields.length === 4 && tier === 'text' && seconds > 0 && seconds <= 360, 'Expected text:SECONDS:COUNT');
+    const rate = row.perSecondCny?.['文生/多模态配音'];
+    return { id, tier, count, seconds, units: count * Math.ceil(seconds), low: rate, high: rate };
   }
   const limits = videoLimits[id];
   check(limits && row.billing === 'per_second', `${id}: no verified pricing rule; use pricing ${id} for published rates`);
@@ -224,8 +237,8 @@ const videoPlan = async (sources, planPath) => {
   return { ark, params, file, seconds, audio: streams.some(s => s.codec_type === 'audio') };
 };
 
-const download = async (url, headers, output, video) => {
-  const signal = AbortSignal.timeout(video ? 600000 : 90000);
+const download = async (url, headers, output) => {
+  const signal = AbortSignal.timeout(output.endsWith('.png') ? 90000 : 600000);
   const response = await fetch(url, { headers, redirect: 'error', signal }).catch(() => null);
   check(response, 'Cannot connect to media storage; resume with fetch');
   check(response.ok && response.body, `Media HTTP ${response.status}`);
@@ -244,8 +257,11 @@ const download = async (url, headers, output, video) => {
     }
     const length = response.headers.get('content-length');
     if (length && !response.headers.has('content-encoding')) check(received === Number(length), 'Incomplete download; resume with fetch');
-    const header = Buffer.from(await Bun.file(temp).slice(0, 8).arrayBuffer());
-    check(video ? header.toString('ascii', 4) === 'ftyp' : header.toString('hex') === '89504e470d0a1a0a', 'Invalid media signature');
+    const header = Buffer.from(await Bun.file(temp).slice(0, 12).arrayBuffer());
+    const valid = output.endsWith('.mp4') ? header.toString('ascii', 4, 8) === 'ftyp'
+      : output.endsWith('.wav') ? header.toString('ascii', 0, 4) === 'RIFF' && header.toString('ascii', 8) === 'WAVE'
+      : header.toString('hex', 0, 8) === '89504e470d0a1a0a';
+    check(valid, 'Invalid media signature');
     linkSync(temp, output);
   } finally {
     closeSync(fd);
@@ -271,17 +287,31 @@ const main = async ([command, ...args]) => {
   };
   if (command === 'models' && !args.length) return models(await getKey());
   const makingVideo = command === 'video' || command === 'frames';
-  const creating = command === 'edit' || makingVideo;
+  const creating = command === 'edit' || makingVideo || command === 'audio';
   const paid = creating && args.at(-1) === '--submit';
   if (paid) args.pop();
-  check(creating ? args.length === (command === 'video' ? 3 : 4) :
+  check(creating ? args.length === (command === 'video' || command === 'audio' ? 3 : 4) :
     ['fetch', 'status'].includes(command) && args.length === 1, help);
   const output = resolve(args.at(-1));
   const video = output.endsWith('.mp4');
-  check((video || output.endsWith('.png')) && (!creating || video === makingVideo), 'Expected .mp4 for video or .png for image');
+  const audio = output.endsWith('.wav');
+  check((audio || video || output.endsWith('.png')) && (!creating || (video === makingVideo && audio === (command === 'audio'))),
+    'Expected .wav for audio, .mp4 for video or .png for image');
   const receipt = `${output}.task`;
   if (command !== 'status') check(!existsSync(output), 'Output already exists');
   if (creating) check(!existsSync(receipt), 'Receipt exists; use status or fetch');
+  if (command === 'audio') {
+    const duration = Number(args[1]);
+    check(Number.isInteger(duration) && duration >= 1 && duration <= 360, 'Expected 1–360 whole seconds');
+    const text = (await Bun.file(args[0]).text()).trim();
+    check(text, 'Empty prompt');
+    const body = { model: audioModel, content: [{ type: 'text', text }], duration,
+      output_format: 'wav', audio_config: { sample_rate: 48000 } };
+    if (!paid) return { ...body, output, submitted: false };
+    const key = await getKey();
+    check((await models(key)).includes(audioModel), `${audioModel} unavailable for this key`);
+    return submit(key, receipt, audioTasks, body);
+  }
   if (makingVideo) {
     const { ark, params, file, seconds, audio, frames } = await videoPlan(args.slice(0, -2), args.at(-2));
     const roles = ['first_frame', 'last_frame'];
@@ -329,24 +359,28 @@ const main = async ([command, ...args]) => {
   check(/^[\w-]+$/.test(id), 'No confirmed task ID. Check Brioi before retrying.');
   const key = await getKey();
   const deadline = Date.now() + 600000;
-  const path = ark ? arkTasks : video ? '/videos' : edits;
-  const pending = ark ? ['queued', 'running'] : video ? ['queued', 'in_progress', 'processing', 'pending'] : ['SUBMITTED', 'IN_PROGRESS'];
-  const success = ark ? 'succeeded' : video ? 'completed' : 'SUCCESS';
-  const failures = ark ? ['failed', 'cancelled', 'expired'] : video ? ['failed'] : ['FAILURE'];
+  const path = ark ? arkTasks : audio ? audioTasks : video ? '/videos' : edits;
+  const pending = ark ? ['queued', 'running'] : video || audio ? ['queued', 'in_progress', 'processing', 'pending'] : ['SUBMITTED', 'IN_PROGRESS'];
+  const success = ark ? 'succeeded' : video || audio ? 'completed' : 'SUCCESS';
+  const failures = ark ? ['failed', 'cancelled', 'expired'] : video || audio ? ['failed'] : ['FAILURE'];
   while (true) {
     const job = await api(key, `${path}/${id}`);
     const { status } = job;
     check(status === success || pending.includes(status) || failures.includes(status), 'Unknown task state');
-    const cost = video && Number.isFinite(job.cost) ? job.cost : undefined;
-    const completionTokens = ark && Number.isSafeInteger(job.usage?.completion_tokens) ? job.usage.completion_tokens : undefined;
-    if (command === 'status') return { task_id: id, status, cost, completionTokens };
+    const details = {
+      cost: (video || audio) && Number.isFinite(job.cost) ? job.cost : undefined,
+      completionTokens: ark && Number.isSafeInteger(job.usage?.completion_tokens) ? job.usage.completion_tokens : undefined,
+      outputSeconds: audio && Number.isFinite(job.usage?.output_seconds) ? job.usage.output_seconds : undefined,
+    };
+    if (command === 'status') return { task_id: id, status, ...details };
     check(!failures.includes(status), `Generation ${status}; check the task in Brioi`);
     if (status === success) {
-      const url = URL.parse(ark ? job.content?.video_url : video ? job.metadata?.url ?? job.result_url : job.images?.[0]?.url);
+      const url = URL.parse(ark ? job.content?.video_url : audio ? job.result?.audios?.[0]?.url
+        : video ? job.metadata?.url ?? job.result_url : job.images?.[0]?.url);
       check(url?.protocol === 'https:' && !url.username && !url.password, 'Expected HTTPS result URL');
       const headers = video && url.href === `https://vip.brioi.com/v1/videos/${id}/content` ? { Authorization: `Bearer ${key}` } : {};
-      await download(url, headers, output, video);
-      return { output, task_id: id, cost, completionTokens };
+      await download(url, headers, output);
+      return { output, task_id: id, ...details };
     }
     check(Date.now() < deadline, 'Still processing; resume with fetch');
     await Bun.sleep(ark ? 8000 : video ? 15000 : 4000);
