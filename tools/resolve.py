@@ -3,6 +3,7 @@
 
   python3 tools/resolve.py status
   python3 tools/resolve.py create PROJECT/edit/PLAN.json
+  python3 tools/resolve.py timeline PROJECT/edit/VERSION.json
   python3 tools/resolve.py preview PROJECT/edit/PLAN.json NAME START FRAMES
 
 Plan: {"base":"previews/rough.mp4", "audio":"edit/music.wav",
@@ -10,6 +11,8 @@ Plan: {"base":"previews/rough.mp4", "audio":"edit/music.wav",
        "file":"edit/face.mov", "start":24}]}
 Paths are relative to PROJECT. Cuts are half-open source frame intervals.
 Layers use timeline frames and full-size alpha movies. Audio spans the cut.
+For another cut, set "timeline" to a unique name and run timeline in the
+open project. Otherwise the timeline name is the project title.
 Preview writes a new MP4 in previews; never opens or replaces a project.
 """
 import argparse
@@ -59,6 +62,8 @@ def read_plan(path):
     root = path.resolve(strict=True).parent.parent
     title = json.loads((root / 'project.json').read_text())['title']
     plan = json.loads(path.read_text())
+    if 'timeline' in plan:
+        require(isinstance(plan['timeline'], str) and plan['timeline'].strip(), 'Invalid timeline name')
     layers = plan['layers']
     files = []
     for name in [plan['base'], plan['audio'], *(layer['file'] for layer in layers)]:
@@ -93,7 +98,7 @@ def fusion(item):
         comp.Unlock()
 
 
-def create(manager, title, plan, files, total):
+def create(manager, title):
     require(title not in manager.GetProjectListInCurrentFolder(), 'Project already exists')
     current = manager.GetCurrentProject()
     if current:
@@ -104,13 +109,33 @@ def create(manager, title, plan, files, total):
     for key, value in FORMAT.items():
         if project.GetSetting(key) != value:
             require(project.SetSetting(key, value), f'Cannot set {key}')
+    return project
+
+
+def active_project(manager, title):
+    project = manager.GetCurrentProject()
+    require(project and project.GetName() == title, 'Open the matching project')
+    require(not project.IsRenderingInProgress(), 'Render already running')
+    return project
+
+
+def assemble(manager, project, name, plan, files, total):
+    for i in range(1, project.GetTimelineCount() + 1):
+        require(project.GetTimelineByIndex(i).GetName() != name, 'Timeline already exists')
+    for key, value in FORMAT.items():
+        require(float(project.GetSetting(key)) == float(value), f'Unexpected project setting: {key}')
     pool = project.GetMediaPool()
+    existing = {clip.GetClipProperty('File Path'): clip for clip in pool.GetCurrentFolder().GetClipList()}
     media = []
     for file in files:
-        clips = pool.ImportMedia([str(file)])
-        require(clips and len(clips) == 1, f'Import failed: {file.name}')
-        media.append(clips[0])
-    timeline = require(pool.CreateEmptyTimeline(title), 'Cannot create timeline')
+        path = str(file)
+        if path not in existing:
+            clips = pool.ImportMedia([path])
+            require(clips and len(clips) == 1, f'Import failed: {file.name}')
+            existing[path] = clips[0]
+        media.append(existing[path])
+    timeline = require(pool.CreateEmptyTimeline(name), 'Cannot create timeline')
+    require(project.GetCurrentTimeline().GetName() == name, 'New timeline is not active')
     origin = timeline.GetStartFrame()
 
     def insert(index, track, start, first, end):
@@ -134,21 +159,18 @@ def create(manager, title, plan, files, total):
         fusion(insert(index, index, layer['start'], 0, layer['frames']))
     require(timeline.GetEndFrame() - origin == total, 'Unexpected timeline length')
     require(manager.SaveProject(), 'Cannot save project')
-    print(title, total, 'frames')
+    print(name, total, 'frames')
 
 
-def preview(manager, root, title, total, name, start, frames):
-    project = manager.GetCurrentProject()
-    require(project and project.GetName() == title, 'Open the matching project')
+def preview(project, root, timeline_name, total, name, start, frames):
     timeline = project.GetCurrentTimeline()
-    require(timeline and timeline.GetName() == title, 'Select the matching timeline')
+    require(timeline and timeline.GetName() == timeline_name, 'Select the matching timeline')
     require(0 <= start < start + frames <= total == timeline.GetEndFrame() - timeline.GetStartFrame(),
             'Invalid preview range or changed timeline')
     directory = (root / 'previews').resolve(strict=True)
     require(directory.parent == root and name and Path(name).name == name, 'Invalid preview path')
     output = directory / (name + '.mp4')
     require(not os.path.lexists(output), 'Preview already exists')
-    require(not project.IsRenderingInProgress(), 'Render already running')
     require(project.SetCurrentRenderMode(1), 'Cannot select single clip mode')
     require(project.SetCurrentRenderFormatAndCodec('mp4', 'H264'), 'H.264 unavailable')
     first = timeline.GetStartFrame() + start
@@ -172,6 +194,7 @@ def main():
     commands = parser.add_subparsers(dest='action', required=True)
     commands.add_parser('status')
     commands.add_parser('create').add_argument('plan', type=Path)
+    commands.add_parser('timeline').add_argument('plan', type=Path)
     render = commands.add_parser('preview')
     render.add_argument('plan', type=Path)
     render.add_argument('name')
@@ -183,10 +206,14 @@ def main():
         print(app.GetProductName(), app.GetVersionString(), 'local Disk')
         return
     root, title, plan, files, total = read_plan(args.plan)
-    if args.action == 'create':
-        create(manager, title, plan, files, total)
+    timeline_name = plan.get('timeline', title)
+    if args.action == 'timeline':
+        require('timeline' in plan, 'Specify a new timeline name in the plan')
+    project = create(manager, title) if args.action == 'create' else active_project(manager, title)
+    if args.action == 'preview':
+        preview(project, root, timeline_name, total, args.name, args.start, args.frames)
     else:
-        preview(manager, root, title, total, args.name, args.start, args.frames)
+        assemble(manager, project, timeline_name, plan, files, total)
 
 
 if __name__ == '__main__':
