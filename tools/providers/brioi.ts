@@ -32,7 +32,7 @@ Kling reference (3–30 s, up to 150 MB):
 Use 720p or 1080p, 16:9/9:16/1:1/21:9 and 3–30 whole output seconds.
 Seedance Ark Edit (4–30 s, up to 200 MiB, 720p/1080p/4k):
   {"model":"${arkModel}","resolution":"1080p","prompt":"Edit @video1 ..."}
-Ark uses adaptive framing, automatic duration, no generated audio or watermark.
+Ark uses adaptive framing, automatic duration, provider-default audio and no watermark.
 Input and output count toward token billing; status/fetch report usage if available.
 edit and video are offline plans until --submit. That flag shares the input
 (including audio and metadata) and prompt and submits one paid request.
@@ -206,7 +206,8 @@ const videoPlan = async (source, planPath) => {
   check(streams.some(s => s.codec_type === 'video') && seconds >= minSeconds && seconds <= 30, `Expected ${minSeconds}–30 seconds of video`);
   const params = ark ? {
     model, resolution, omni_reference_task_type: 'edit', duration: -1, ratio: 'adaptive',
-    generate_audio: false, watermark: false, content: [{ type: 'text', text: prompt }],
+    // Edit rejects generate_audio=false; leave audio to Ark.
+    watermark: false, content: [{ type: 'text', text: prompt }],
   } : fields;
   return { ark, params, file, seconds, audio: streams.some(s => s.codec_type === 'audio') };
 };
