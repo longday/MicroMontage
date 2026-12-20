@@ -23,6 +23,7 @@ const help = `Brioi · pricing, GPT Image 2, Kling 4.0 and Seedance 2.6 Edit
   bun tools/providers/brioi.ts models                List model IDs available to this key
   bun tools/providers/brioi.ts edit JPEG PROMPT_FILE WIDTHxHEIGHT OUTPUT.png [--submit]
   bun tools/providers/brioi.ts video INPUT.mp4 PLAN.json OUTPUT.mp4 [--submit]
+  bun tools/providers/brioi.ts frames FIRST.jpg LAST.jpg PLAN.json OUTPUT.mp4 [--submit]
   bun tools/providers/brioi.ts status OUTPUT.png|OUTPUT.mp4    Check the saved task
   bun tools/providers/brioi.ts fetch OUTPUT.png|OUTPUT.mp4     Resume and download
 
@@ -30,13 +31,14 @@ video requires ffprobe, an MP4 and a JSON plan. Model selects the endpoint.
 Kling reference (3–30 s, up to 150 MB):
   {"model":"kling-4.0","resolution":"1080p","aspect_ratio":"9:16","duration":3,"prompt":"..."}
 Use 720p or 1080p, 16:9/9:16/1:1/21:9 and 3–30 whole output seconds.
+frames uses the same Kling plan with two JPEG keyframes (up to 20 MB each) instead of video.
 Seedance Ark Edit (4–30 s, up to 200 MiB, 720p/1080p/4k):
   {"model":"${arkModel}","resolution":"1080p","prompt":"Edit @video1 ..."}
 Ark uses adaptive framing, automatic duration, provider-default audio and no watermark.
 Input and output count toward token billing; status/fetch report usage if available.
-edit and video are offline plans until --submit. That flag shares the input
+edit, video and frames are offline plans until --submit. That flag shares the input
 (including audio and metadata) and prompt and submits one paid request.
-Video upload creates a public-by-link URL for 20h; storage expires after 24h.
+Video and keyframe uploads create public-by-link URLs for 20h; storage expires after 24h.
 The key's routing policy controls the rate. Check pricing and permissions first.
 Keep OUTPUT.task for status/fetch. Never retry uncertain billing automatically.
 
@@ -167,21 +169,21 @@ const submit = async (key, receipt, path, body) => {
   }
 };
 
-const uploadVideo = async (key, file) => {
-  const { data } = await api(key, '/media/upload', { content_type: 'video/mp4', size: file.size });
+const uploadMedia = async (key, file, content_type) => {
+  const { data } = await api(key, '/media/upload', { content_type, size: file.size });
   const target = URL.parse(data?.upload_url);
   const ref = URL.parse(data?.url);
   check(data?.upload_method === 'PUT' && target?.protocol === 'https:' && !target.username && !target.password &&
     ref?.origin === 'https://media.brioi.com' && !ref.username && !ref.password &&
-    data.size === file.size && data.content_type === 'video/mp4', 'Invalid video upload ticket');
+    data.size === file.size && data.content_type === content_type, 'Invalid media upload ticket');
   const response = await fetch(target, {
     method: 'PUT', body: file, headers: data.upload_headers, redirect: 'error', signal: AbortSignal.timeout(120000),
   }).catch(() => null);
-  check(response?.ok, 'Video upload failed; generation not submitted');
+  check(response?.ok, 'Media upload failed; generation not submitted');
   return ref.href;
 };
 
-const videoPlan = async (source, planPath) => {
+const videoPlan = async (sources, planPath) => {
   const fields = await Bun.file(planPath).json();
   const { model, resolution, aspect_ratio, duration, prompt } = fields;
   const ark = model === arkModel;
@@ -195,6 +197,16 @@ const videoPlan = async (source, planPath) => {
     check(Number.isInteger(duration) && duration >= min && duration <= max, 'Invalid output duration');
     check(prompt.length <= 11000, 'Invalid video prompt');
   }
+  if (sources.length === 2) {
+    check(!ark, 'Paired frames require Kling 4.0');
+    const frames = sources.map(path => Bun.file(resolve(path)));
+    for (const frame of frames) {
+      check(frame.size <= 20000000 && Buffer.from(await frame.slice(0, 3).arrayBuffer()).equals(Buffer.from([255, 216, 255])),
+        'Expected two JPEG frames up to 20 MB each');
+    }
+    return { params: fields, frames };
+  }
+  const [source] = sources;
   const file = Bun.file(resolve(source));
   const maxBytes = ark ? 200 * 1024 * 1024 : 150000000;
   check(file.size > 0 && file.size <= maxBytes && await file.slice(4, 8).text() === 'ftyp', `Expected MP4 up to ${maxBytes} bytes`);
@@ -258,23 +270,35 @@ const main = async ([command, ...args]) => {
     return config.BRIOI_API_KEY ?? process.env.BRIOI_API_KEY ?? await Bun.secrets.get(entry);
   };
   if (command === 'models' && !args.length) return models(await getKey());
-  const creating = command === 'edit' || command === 'video';
+  const makingVideo = command === 'video' || command === 'frames';
+  const creating = command === 'edit' || makingVideo;
   const paid = creating && args.at(-1) === '--submit';
   if (paid) args.pop();
-  check(creating ? args.length === (command === 'edit' ? 4 : 3) :
+  check(creating ? args.length === (command === 'video' ? 3 : 4) :
     ['fetch', 'status'].includes(command) && args.length === 1, help);
   const output = resolve(args.at(-1));
   const video = output.endsWith('.mp4');
-  check((video || output.endsWith('.png')) && (!creating || video === (command === 'video')), 'Expected .mp4 for video or .png for image');
+  check((video || output.endsWith('.png')) && (!creating || video === makingVideo), 'Expected .mp4 for video or .png for image');
   const receipt = `${output}.task`;
   if (command !== 'status') check(!existsSync(output), 'Output already exists');
   if (creating) check(!existsSync(receipt), 'Receipt exists; use status or fetch');
-  if (command === 'video') {
-    const { ark, params, file, seconds, audio } = await videoPlan(args[0], args[1]);
-    if (!paid) return { ...params, bytes: file.size, seconds, audio, output, submitted: false };
+  if (makingVideo) {
+    const { ark, params, file, seconds, audio, frames } = await videoPlan(args.slice(0, -2), args.at(-2));
+    const roles = ['first_frame', 'last_frame'];
+    if (!paid) {
+      const input = frames ? { ref: frames.map((frame, i) => ({ role: roles[i], bytes: frame.size })) }
+        : { bytes: file.size, seconds, audio };
+      return { ...params, ...input, output, submitted: false };
+    }
     const key = await getKey();
     check((await models(key)).includes(params.model), `${params.model} unavailable for this key`);
-    const url = await uploadVideo(key, file);
+    if (frames) {
+      const ref = await Promise.all(frames.map(async (frame, i) => ({
+        type: 'image', role: roles[i], url: await uploadMedia(key, frame, 'image/jpeg'),
+      })));
+      return submit(key, receipt, '/videos', { ...params, ref });
+    }
+    const url = await uploadMedia(key, file, 'video/mp4');
     if (ark) {
       params.content.push({ type: 'video_url', role: 'reference_video', video_url: { url } });
       return submit(key, receipt, arkTasks, params);
