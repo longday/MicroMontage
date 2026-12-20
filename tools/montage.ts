@@ -1,16 +1,20 @@
 #!/usr/bin/env bun
 // @ts-nocheck
-import { copyFileSync, linkSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, existsSync, linkSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve, sep } from 'node:path';
 
 const usage = `MicroMontage — local files only. Requires Bun, ffmpeg (drawtext, libx264) and ffprobe.
   bun tools/montage.ts import PROJECT SOURCE
   bun tools/montage.ts sheet PROJECT VIDEO START STEP COUNT
   bun tools/montage.ts preview PROJECT VIDEO START DURATION
+  bun tools/montage.ts rough PROJECT PLAN.json
   bun tools/montage.ts loop VIDEO
 PROJECT is a directory containing project.json with footage and previews directories.
 VIDEO and SOURCE are file paths. Times are seconds. Sheets contain 1–60 timecoded frames.
 Previews are numbered, center-cropped to 540x960 at 24 fps. Originals are never replaced.
+rough: 1080x1920, 24 fps. PLAN is JSON with project-relative video and music paths,
+font (font file path) and shots: {frames, start, left} or {frames, lines: ["text"]}.
+start is in seconds, left is the horizontal crop offset in source pixels.
 Loop reports mean absolute RGB change at 90x90 (0–255) and stereo sample jumps (full scale).`;
 
 const requireValue = (ok, message) => {
@@ -90,8 +94,50 @@ const loop = async video => {
   return { frames: count, rgbMAE, stereoJump };
 };
 
+const rough = (root, plan, output) => {
+  const { video, music, font, shots } = plan;
+  requireValue(Array.isArray(shots) && shots.length, 'Expected shots');
+  requireValue(existsSync(font) && !/[:,;'\\[\\]\\\\]/.test(font), 'Expected a filter-safe font path');
+  const scratch = resolve(output, '..');
+  requireValue(!/[':\\\\]/.test(scratch), 'Unsupported preview path for drawtext');
+  const input = [];
+  const graph = [];
+  const labels = [];
+  let total = 0;
+  let index = 0;
+  for (const shot of shots) {
+    const { frames, lines, start, left } = shot;
+    requireValue(Number.isSafeInteger(frames) && frames > 0, 'Expected a positive frame count');
+    const label = `[v${labels.length}]`;
+    let filter;
+    if (lines) {
+      requireValue(Array.isArray(lines) && lines.length && lines.length <= 8, 'Expected 1–8 card lines');
+      filter = 'color=c=0x505050:s=1080x1920:r=24';
+      for (const [i, line] of lines.entries()) {
+        requireValue(typeof line === 'string' && line.trim(), 'Expected card text');
+        const text = join(scratch, `line-${labels.length}-${i}.txt`);
+        writeFileSync(text, line, { flag: 'wx' });
+        filter += `,drawtext=fontfile='${font}':textfile='${text}':expansion=none:fontsize=50:fontcolor=white:x=(w-tw)/2:y=(h-th)/2+${(2*i-lines.length+1)*36}`;
+      }
+    } else {
+      requireValue(Number.isFinite(start) && start >= 0 && Number.isInteger(left) && left >= 0, 'Expected start and left');
+      input.push('-threads', '3', '-ss', String(start), '-t', String(frames/24 + 0.1), '-i', resolve(root, video));
+      filter = `[${index++}:v:0]fps=24,crop=trunc(ih*9/32)*2:ih:${left}:0,scale=1080:1920`;
+    }
+    graph.push(`${filter},trim=end_frame=${frames},setpts=PTS-STARTPTS,setsar=1,format=yuv420p${label}`);
+    labels.push(label);
+    total += frames;
+  }
+  graph.push(`${labels.join('')}concat=n=${labels.length}:v=1:a=0[out]`);
+  run(ffmpeg(...input, '-i', resolve(root, music), '-filter_complex_threads', '4', '-filter_complex', graph.join(';'),
+    '-map', '[out]', '-map', `${index}:a:0`, '-t', String(total/24), '-c:v', 'libx264', '-crf', '17',
+    '-preset', 'veryfast', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', output));
+  const streams = JSON.parse(run(['ffprobe', '-v', 'error', '-show_entries', 'stream=nb_frames,duration', '-of', 'json', output])).streams;
+  requireValue(Number(streams[0].nb_frames) === total && Math.abs(Number(streams[1].duration) - total/24) < 1/24, 'Source or music too short');
+};
+
 const main = async ([action, ...args]) => {
-  const arity = { import: 2, preview: 4, sheet: 5, loop: 1 };
+  const arity = { import: 2, preview: 4, sheet: 5, rough: 2, loop: 1 };
   requireValue(Object.hasOwn(arity, action) && args.length === arity[action], usage);
   const video = resolve(args[action === 'loop' ? 0 : 1]);
   requireValue(statSync(video).isFile(), 'Expected a local file');
@@ -109,10 +155,14 @@ const main = async ([action, ...args]) => {
     return { sha256 };
   });
 
-  const [start, seconds, count] = args.slice(2).map(Number);
-  requireValue(Number.isFinite(start) && start >= 0 && Number.isFinite(seconds) && seconds > 0, 'Invalid time range');
   const next = readdirSync(dir).reduce((n, name) => Math.max(n, Number(name.match(/^(\d+)-/)?.[1] ?? 0)), 0) + 1;
   const prefix = String(next).padStart(2, '0');
+  if (action === 'rough') {
+    const plan = await Bun.file(video).json();
+    return publish(dir, `${prefix}-rough.mp4`, file => rough(root, plan, file));
+  }
+  const [start, seconds, count] = args.slice(2).map(Number);
+  requireValue(Number.isFinite(start) && start >= 0 && Number.isFinite(seconds) && seconds > 0, 'Invalid time range');
   if (action === 'sheet') return publish(dir, `${prefix}-sheet.jpg`, file => sheet(video, start, seconds, count, file));
   return publish(dir, `${prefix}-preview.mp4`, file => {
     run(ffmpeg('-ss', String(start), '-i', video, '-t', String(seconds), '-map', '0:v:0', '-map', '0:a:0?',
