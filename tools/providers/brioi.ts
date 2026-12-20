@@ -4,11 +4,11 @@ import { closeSync, existsSync, openSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const help = `Brioi · GPT Image 2 · Bun with OS credential storage
-  bun brioi.ts key                   Validate a key from stdin and store it once (macOS: pbpaste | bun brioi.ts key)
-  bun brioi.ts models                List model IDs available to this key
-  bun brioi.ts edit JPEG PROMPT_FILE WIDTHxHEIGHT OUTPUT.png [--submit]
-  bun brioi.ts status OUTPUT.png     Check the saved task without submitting
-  bun brioi.ts fetch OUTPUT.png      Wait for and download the saved task
+  bun tools/providers/brioi.ts key                   Validate and store once (macOS: pbpaste | bun tools/providers/brioi.ts key)
+  bun tools/providers/brioi.ts models                List model IDs available to this key
+  bun tools/providers/brioi.ts edit JPEG PROMPT_FILE WIDTHxHEIGHT OUTPUT.png [--submit]
+  bun tools/providers/brioi.ts status OUTPUT.png     Check the saved task without submitting
+  bun tools/providers/brioi.ts fetch OUTPUT.png      Wait for and download the saved task
 
 edit is an offline plan unless --submit is present. --submit uploads one JPEG and
 prompt directly, incurs one paid request and writes OUTPUT.png.task. Keep this

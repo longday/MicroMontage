@@ -4,10 +4,10 @@ import { copyFileSync, linkSync, mkdtempSync, readdirSync, realpathSync, rmSync,
 import { basename, join, resolve, sep } from 'node:path';
 
 const usage = `MicroMontage — local files only. Requires Bun, ffmpeg (drawtext, libx264) and ffprobe.
-  bun montage.ts import PROJECT SOURCE
-  bun montage.ts sheet PROJECT VIDEO START STEP COUNT
-  bun montage.ts preview PROJECT VIDEO START DURATION
-  bun montage.ts loop VIDEO
+  bun tools/montage.ts import PROJECT SOURCE
+  bun tools/montage.ts sheet PROJECT VIDEO START STEP COUNT
+  bun tools/montage.ts preview PROJECT VIDEO START DURATION
+  bun tools/montage.ts loop VIDEO
 PROJECT is a directory containing project.json with footage and previews directories.
 VIDEO and SOURCE are file paths. Times are seconds. Sheets contain 1–60 timecoded frames.
 Previews are numbered, center-cropped to 540x960 at 24 fps. Originals are never replaced.

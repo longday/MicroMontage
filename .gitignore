@@ -2,6 +2,8 @@
 *
 !/.gitignore
 !/AGENTS.md
-!/montage.ts
-!/brioi.ts
+!/tools/
+!/tools/montage.ts
+!/tools/providers/
+!/tools/providers/brioi.ts
 /projects/
