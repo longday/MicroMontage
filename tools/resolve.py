@@ -12,7 +12,8 @@ Plan: {"base":"previews/rough.mp4", "audio":"edit/music.wav",
 Paths are relative to PROJECT. Cuts are half-open source frame intervals.
 Layers use timeline frames and full-size alpha movies. Audio spans the cut.
 For another cut, set "timeline" to a unique name and run timeline in the
-open project. Otherwise the timeline name is the project title.
+open project. Otherwise the timeline name is the Resolve project title.
+Set resolveTitle in project.json if the Resolve name differs from title.
 Preview writes a new MP4 in previews; never opens or replaces a project.
 """
 import argparse
@@ -60,7 +61,9 @@ def probe(path, kind):
 
 def read_plan(path):
     root = path.resolve(strict=True).parent.parent
-    title = json.loads((root / 'project.json').read_text())['title']
+    project = json.loads((root / 'project.json').read_text())
+    title = project.get('resolveTitle', project['title'])
+    require(isinstance(title, str) and title.strip(), 'Invalid Resolve project title')
     plan = json.loads(path.read_text())
     if 'timeline' in plan:
         require(isinstance(plan['timeline'], str) and plan['timeline'].strip(), 'Invalid timeline name')
