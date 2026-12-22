@@ -1,5 +1,7 @@
 # MicroMontage
 
+Для Shorts, Reels и коротких роликов из съёмки используй [micromontage-shorts](.agents/skills/micromontage-shorts/SKILL.md): отбор сцен, ритм, варианты монтажа и оформление.
+
 ## Размещение файлов
 
 - `tools/` — общие команды обработки медиа, `tools/providers/` — клиенты внешних сервисов. Разрешай в `.gitignore` только конкретные файлы инструментов.

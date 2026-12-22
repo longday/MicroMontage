@@ -3,6 +3,10 @@
 !/.gitignore
 !/.env.example
 !/AGENTS.md
+!/.agents/
+!/.agents/skills/
+!/.agents/skills/micromontage-shorts/
+!/.agents/skills/micromontage-shorts/SKILL.md
 !/models/
 !/models/selection.md
 !/models/video.md
