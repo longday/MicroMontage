@@ -12,8 +12,10 @@ const usage = `MicroMontage — local files only. Requires Bun, ffmpeg (drawtext
 PROJECT is a directory containing project.json with footage and previews directories.
 VIDEO and SOURCE are file paths. Times are seconds. Sheets contain 1–60 timecoded frames.
 Previews are numbered, center-cropped to 540x960 at 24 fps. Originals are never replaced.
-rough: 1080x1920, 24 fps. PLAN is JSON with project-relative video and music paths,
-font (font file path) and shots: {frames, start, left} or {frames, lines: ["text"]}.
+rough: 24 fps, 1080x1920 by default or 1080x1080 with "aspect":"1:1".
+PLAN is JSON with project-relative video and either music (path) or "audio":"source".
+shots: {frames, start, left} or {frames, lines: ["text"]}. Cards require font (file path)
+and are silent with source audio. Square crops use the shorter side.
 start is in seconds, left is the horizontal crop offset in source pixels.
 Loop reports mean absolute RGB change at 90x90 (0–255) and stereo sample jumps (full scale).`;
 
@@ -95,9 +97,13 @@ const loop = async video => {
 };
 
 const rough = (root, plan, output) => {
-  const { video, music, font, shots } = plan;
+  const { video, music, font, shots, aspect = '9:16', audio } = plan;
   requireValue(Array.isArray(shots) && shots.length, 'Expected shots');
-  requireValue(existsSync(font) && !/[:,;'\\[\\]\\\\]/.test(font), 'Expected a filter-safe font path');
+  requireValue(aspect === '1:1' || aspect === '9:16', 'Expected aspect 1:1 or 9:16');
+  const square = aspect === '1:1';
+  const height = square ? 1080 : 1920;
+  const source = audio === 'source';
+  requireValue(source ? music === undefined : audio === undefined && typeof music === 'string' && music.length, 'Choose music or audio: source');
   const scratch = resolve(output, '..');
   requireValue(!/[':\\\\]/.test(scratch), 'Unsupported preview path for drawtext');
   const input = [];
@@ -109,10 +115,13 @@ const rough = (root, plan, output) => {
     const { frames, lines, start, left } = shot;
     requireValue(Number.isSafeInteger(frames) && frames > 0, 'Expected a positive frame count');
     const label = `[v${labels.length}]`;
+    const sound = `[a${labels.length}]`;
+    const audioInput = lines ? 'anullsrc=r=48000:cl=stereo' : `[${index}:a:0]aresample=48000`;
     let filter;
     if (lines) {
+      requireValue(existsSync(font) && !/[:,;'\\[\\]\\\\]/.test(font), 'Expected a filter-safe font path');
       requireValue(Array.isArray(lines) && lines.length && lines.length <= 8, 'Expected 1–8 card lines');
-      filter = 'color=c=0x505050:s=1080x1920:r=24';
+      filter = `color=c=0x505050:s=1080x${height}:r=24`;
       for (const [i, line] of lines.entries()) {
         requireValue(typeof line === 'string' && line.trim(), 'Expected card text');
         const text = join(scratch, `line-${labels.length}-${i}.txt`);
@@ -122,15 +131,21 @@ const rough = (root, plan, output) => {
     } else {
       requireValue(Number.isFinite(start) && start >= 0 && Number.isInteger(left) && left >= 0, 'Expected start and left');
       input.push('-threads', '3', '-ss', String(start), '-t', String(frames/24 + 0.1), '-i', resolve(root, video));
-      filter = `[${index++}:v:0]fps=24,crop=trunc(ih*9/32)*2:ih:${left}:0,scale=1080:1920`;
+      const crop = square ? `crop='min(iw,ih)':out_w:${left}:(ih-oh)/2` : `crop=trunc(ih*9/32)*2:ih:${left}:0`;
+      filter = `[${index++}:v:0]fps=24,${crop},scale=1080:${height}`;
     }
     graph.push(`${filter},trim=end_frame=${frames},setpts=PTS-STARTPTS,setsar=1,format=yuv420p${label}`);
-    labels.push(label);
+    if (source) {
+      const samples = frames * 2000; // 48 kHz at 24 fps
+      graph.push(`${audioInput},atrim=end_sample=${samples},asetpts=PTS-STARTPTS,afade=t=in:ns=240,afade=t=out:ss=${samples-240}:ns=240${sound}`);
+    }
+    labels.push(source ? label + sound : label);
     total += frames;
   }
-  graph.push(`${labels.join('')}concat=n=${labels.length}:v=1:a=0[out]`);
-  run(ffmpeg(...input, '-i', resolve(root, music), '-filter_complex_threads', '4', '-filter_complex', graph.join(';'),
-    '-map', '[out]', '-map', `${index}:a:0`, '-t', String(total/24), '-c:v', 'libx264', '-crf', '17',
+  if (!source) input.push('-i', resolve(root, music));
+  graph.push(`${labels.join('')}concat=n=${labels.length}:v=1:a=${source ? '1[out][audio]' : '0[out]'}`);
+  run(ffmpeg(...input, '-filter_complex_threads', '4', '-filter_complex', graph.join(';'),
+    '-map', '[out]', '-map', source ? '[audio]' : `${index}:a:0`, '-t', String(total/24), '-c:v', 'libx264', '-crf', '17',
     '-preset', 'veryfast', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', output));
   const streams = JSON.parse(run(['ffprobe', '-v', 'error', '-show_entries', 'stream=nb_frames,duration', '-of', 'json', output])).streams;
   requireValue(Number(streams[0].nb_frames) === total && Math.abs(Number(streams[1].duration) - total/24) < 1/24, 'Source or music too short');
