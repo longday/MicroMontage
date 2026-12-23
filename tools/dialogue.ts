@@ -3,7 +3,6 @@
 import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-const runtime = resolve(import.meta.dir, '../.runtime/dialogue');
 const separator = 'mel-roformer-zfturbo-vocals-v1-mlx';
 const asr = 'mlx-community/Qwen3-ASR-1.7B-8bit';
 const translator = 'mlx-community/gemma-4-e2b-it-4bit';
@@ -12,9 +11,10 @@ const usage = `Local dialogue for short mono/stereo scenes. Requires ffmpeg, ffp
   bun --no-env-file tools/dialogue.ts split INPUT NEW_STEMS
   bun --no-env-file tools/dialogue.ts translate STEMS CUES.json NEW_PLAN.json
   bun --no-env-file tools/dialogue.ts dub STEMS REVIEWED_PLAN.json NEW_MIX
-Prepare .runtime/dialogue/.venv with mlx-audio-separator==0.1.20 and numpy==2.5.5.
-After download approval, from .runtime/dialogue run:
-  .venv/bin/mlx-audio-separator --model_file_dir models --download_model_only -m ${separator}
+In the primary checkout (first entry of git worktree list --porcelain), prepare
+.runtime/dialogue/.venv with mlx-audio-separator==0.1.20 and numpy==2.5.5.
+After download approval, from the primary checkout run:
+  .runtime/dialogue/.venv/bin/mlx-audio-separator --model_file_dir .runtime/models/separator --download_model_only -m ${separator}
 Models: ${asr}, ${translator}, ${tts}.
 Use project edit/audio/ for outputs. split writes original, speech and background float WAVs.
 Cues are an ordered JSON array, seconds relative to INPUT, one speaker per interval:
@@ -76,8 +76,11 @@ for start in range(0,len(x),hop*256):
     sys.stdout.buffer.write(out[n:-n].tobytes())`;
 
 const split = (input, dir) => {
-  const models = join(runtime, 'models');
-  const bin = join(runtime, '.venv/bin');
+  const first = run(['git', '-C', import.meta.dir, 'worktree', 'list', '--porcelain', '-z']).toString().split('\0', 1)[0];
+  check(first.startsWith('worktree '), 'Cannot locate primary checkout');
+  const runtime = join(first.slice('worktree '.length), '.runtime');
+  const models = join(runtime, 'models/separator');
+  const bin = join(runtime, 'dialogue/.venv/bin');
   for (const name of ['download_checks.json', `${separator}/config.json`, `${separator}/model.safetensors`])
     check(existsSync(join(models, name)), `Missing ${name}; see --help`);
   const fmt = audio(input);
