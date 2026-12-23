@@ -8,9 +8,10 @@
 
 ## Local inference
 
+Before choosing or revisiting a model, refresh the shortlist. Check the latest checkpoint, the runtime’s stable releases and the actual package registry, not just the local cache or a dated catalog. Record the date, sources, revisions and relevant changes since the last trial. If a source is unavailable, say what remains unverified.
 1. Filter [Hugging Face Models](https://huggingface.co/models) by task and required languages. Compare Trending, recent releases and proven candidates. Trace ports and quantized builds to their original checkpoint and revision. Check the model card and authors’ repository for supported inputs, outputs, limitations, usage terms and examples close to the task. Look for reproducible reports in Community and Issues for the same version, mode and hardware. Likes and downloads aid discovery, not quality assessment.
 2. Find the authors’ recommended CLI, library or service for each candidate. Compare it with maintained ports on the target OS, architecture, accelerator and available memory. Check weight format, precision and feature parity. For dubbing, verify speaker extraction and reference transcript conditioning. Neither MLX nor the reference implementation wins by default.
-3. After installation approval, isolate the selected runtime and pin its version, dependencies and checkpoint revision. Review third-party code before running it. If no local option fits, explain the constraint before changing routes.
+3. Prefer the newest stable runtime compatible with the checkpoint, platform and required features. Check release notes and open regressions. Explain any older pin. After installation approval, test in isolation, lock versions and preserve the working environment until a short inference test passes. Review third-party code before running it. If no local option fits, explain the constraint before changing routes.
 4. If the choice is unclear, test the same difficult excerpt with identical inputs. To isolate runtime differences, keep model, precision and settings fixed. Otherwise compare complete configurations and say what changed. For speech, listen for timbre, delivery and pauses; use transcripts to check words, names and numbers. Judge quality first, then elapsed time and peak memory. Record platform, model, runtime, versions, results and rationale in the journal.
 
 ## Results
