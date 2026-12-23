@@ -1,60 +1,63 @@
 # MicroMontage
 
-Для Shorts, Reels и коротких роликов из съёмки используй [micromontage-shorts](.agents/skills/micromontage-shorts/SKILL.md): отбор сцен, ритм, варианты монтажа и оформление.
+Write all repository content, including skills, in English. Keep dialogue and project material in the languages the work requires.
 
-## Общие правила MicroMontage
+Start every project with the [short brief](.agents/skills/micromontage-brief/SKILL.md). Revisit only affected decisions when the audience, platform or format changes. For Shorts, Reels and other short edits from footage, use [micromontage-shorts](.agents/skills/micromontage-shorts/SKILL.md) for scene selection, pacing, alternatives and finishing.
 
-«Глобально» здесь означает для всех работ в MicroMontage. Закрепляй такие правила в этом файле, а не в общих настройках агента.
+## Rules for all MicroMontage projects
 
-- Перед обращением к облаку или выводом, что задача недоступна, проверь локальные инструменты, аппаратное ускорение и модели, включая MLX Serve. Предпочитай локальную обработку, если хватает качества и скорости. Учитывай стоимость и приватность. При повторяющихся ограничениях расширяй существующие инструменты. Согласования установки, передачи данных и оплаты сохраняются.
-- Перед загрузкой модели проверь MLX Serve (`~/.mlx-serve/models/` на Mac), затем общий каталог `.runtime/models/` в основной копии MicroMontage (первая запись `git worktree list --porcelain`). Новые веса храни там, не в отдельных рабочих копиях. Относительно этого каталога: `hf/` — `HF_HOME` для команд Hugging Face, `separator/` — `--model_file_dir` для RoFormer, `mossformer2_se/` — веса MossFormer2 SE. Для автономной загрузки из кэша указывай путь `hf/hub/models--…/snapshots/<ревизия>`.
-- Для пробных превью снижай разрешение, частоту кадров и битрейт, только если это не мешает оценить результат. Облегчай копию готового материала. Без отдельного согласования не меняй ради экономии входные материалы и параметры генерации, включая размеры видео. Финал собирай из оригиналов в целевом качестве.
-- Подбирай мемы, звуки, визуальные и монтажные приёмы под смысл сцены и текущий культурный контекст аудитории. Перед использованием тренда проверь свежие примеры в той же нише и регионе. Узнаваемость и суммарные просмотры не доказывают актуальность. Ретро уместно, если этого требует сюжет или приём снова в ходу. Если ничего не подходит, оставь сцену без эффекта.
+“Global” here means all projects in MicroMontage. Record shared rules here, not in personal agent settings.
 
-## Размещение файлов
+- Before using the cloud or declaring a task unsupported, check local tools, hardware acceleration and models, including MLX Serve. Prefer local processing when quality and speed suffice. Consider privacy and cost. Extend existing tools for recurring gaps. Installation, data transfer and spending still require approval.
+- For video, images, audio and text, [select the model and runtime for the task and hardware](models/selection.md#local-inference). Search Hugging Face by task and language, including Trending. Check examples, community feedback and known issues against the original model card. Compare the authors’ recommended implementation with compatible ports. Choose by quality on project material, not popularity or availability in MLX.
+- Before downloading, check `.runtime/models/` in the primary MicroMontage checkout (first entry in `git worktree list --porcelain`) and, on macOS, `~/.mlx-serve/models/`. Store new weights in the shared project directory: `hf/` for `HF_HOME`, `separator/` for RoFormer’s `--model_file_dir`, `mossformer2_se/` for MossFormer2 SE. For offline inference use `hf/hub/models--…/snapshots/<revision>`.
+- Preserve the highest quality available from the originals. Agree on any reduction in master quality in advance. Reduce preview resolution, frame rate or bitrate only if it does not affect the assessment. Lighten a copy of the output, not the generator inputs. Do not change generation settings or input dimensions to save money without separate approval. Check the [master](.agents/skills/micromontage-brief/SKILL.md#master) before and after rendering.
+- Match memes, sounds, visuals and edits to the scene and the audience’s current cultural context. Verify trends against fresh examples in the same niche and region. Recognition and lifetime views do not prove a trend is current. Use retro references when the story calls for them or they have returned to use. If nothing fits, leave the scene alone.
 
-- `tools/` — общие команды обработки медиа, `tools/providers/` — клиенты внешних сервисов. Разрешай в `.gitignore` только конкретные файлы инструментов.
-- `projects/<проект>/` — локальная папка одной работы. В корне оставляй `project.json` с брифом и относительными путями. Проверенные копии исходников храни в `footage/`, журнал — в `todo/`.
-- В `edit/` группируй рабочие материалы по этапам. Для концептов используй `concepts/inputs/` для референсов, `concepts/prompts/` для промптов и `concepts/outputs/` для результатов с квитанциями `.task`. Связывай их общим именем сцены, например `01-courtyard`. Создавай папки при первом использовании.
-- В `previews/` помещай материалы для согласования, в `renders/` — только финальные версии. Не перемещай туда рабочие файлы.
+## File layout
 
-## Генерация
+- Keep shared media commands in `tools/` and external clients in `tools/providers/`. Allowlist individual tool files in `.gitignore`.
+- Keep each local production in `projects/<project>/`. Put the brief and relative paths in `project.json`, verified source copies in `footage/` and the journal in `todo/`.
+- Group work by stage in `edit/`. For concepts, use `concepts/inputs/` for references, `concepts/prompts/` for prompts and `concepts/outputs/` for results and `.task` receipts. Use the same scene stem, such as `01-courtyard`. Create directories on first use.
+- Reserve `previews/` for review copies and `renders/` for final versions. Keep working files out of both.
 
-- Перед выбором модели, расчётом сметы или повторной генерацией пройди [отбор по сцене](models/selection.md). Не отправляй материалы и не оплачивай запросы без отдельных разрешений. Не меняй провайдера или маршрут автоматически.
-- Используй `tools/providers/` с первой пробы. Если операции нет, сначала добавь её в клиент с локальным планом без отправки, сохранением квитанции и возобновлением. Не вызывай платный API разовым кодом. Для Brioi см. `bun --no-env-file tools/providers/brioi.ts --help`.
-- После каждой попытки сохрани параметры в `edit/` и дополни запись сцены в ежемесячном журнале по [правилам оценки](models/selection.md#результат). В публичный каталог переноси только обезличенные проверенные выводы.
+## Generation
 
-## Доступ к Brioi
+- Before selecting a model, estimating cost or retrying, follow [scene selection](models/selection.md). Obtain separate approvals for sending material and spending money. Never switch providers or routes automatically.
+- Use `tools/providers/` from the first trial. If an operation is missing, first add a dry run, receipt storage and resume support to the client. Do not call paid APIs from one-off code. For Brioi see `bun --no-env-file tools/providers/brioi.ts --help`.
+- After each attempt save parameters in `edit/` and update the monthly scene entry using the [evaluation rules](models/selection.md#results). Only publish verified, anonymized findings in the catalog.
 
-- Для файловой настройки скопируй `.env.example` в `.env` рядом с ним и заполни `BRIOI_API_KEY` локально. Это открытый текст. В Git включай только пустой шаблон.
-- Клиент ищет ключ по порядку: `.env` в корне checkout со скриптом → `BRIOI_API_KEY` процесса → системное хранилище. Запускай `bun --no-env-file tools/providers/brioi.ts models`, чтобы Bun не подмешивал переменные из файлов текущего каталога. Сам клиент читает корневой `.env` независимо от места запуска.
-- Вместо файла можно передать ключ на stdin команды `key`: после проверки она сохраняет его в Keychain (macOS), Credential Manager (Windows) или Secret Service через libsecret (Linux). Не передавай секрет аргументом команды.
+## Brioi access
 
-## Монтаж от исходной съёмки
+- For file-based configuration, copy `.env.example` to `.env` alongside it and set `BRIOI_API_KEY` locally. This is plaintext. Track only the empty template.
+- The client checks the script checkout’s root `.env`, then the process variable `BRIOI_API_KEY`, then the OS credential store. Run `bun --no-env-file tools/providers/brioi.ts models` to prevent Bun from injecting variables from the current directory. The client reads its own root `.env` regardless of working directory.
+- Alternatively, pass the key on stdin to `key`. After validation the client stores it in Keychain (macOS), Credential Manager (Windows) or Secret Service via libsecret (Linux). Never put a secret in command arguments.
 
-- Если основа ролика — реальная съёмка, до любой генерации покажи пользователю черновой монтаж (`bun tools/montage.ts rough`). Оставь только съёмку, согласованную музыку и серые карточки с описанием недостающего действия на всю его длительность. Без сгенерированных концептов, интерфейса, имитации ходьбы и спецэффектов. Сохрани таймкоды и длительности в монтажном плане.
-- Дождись явного одобрения композиции, порядка сцен и ритма. До этого меняй только черновой монтаж. Одобрение монтажа не заменяет разрешение на передачу материалов и оплату.
-- Генерируй только то, чего не хватает. Считай длительность вставок отдельно от хронометража ролика и оплачиваемых секунд с учётом минимальной длины запроса и входного видео. Выбирай модель по задаче и качеству движения, а не только по цене. Сохраняй целевое разрешение, если нет причины его снижать.
-- Для каждой вставки возьми граничные кадры соседних планов. На входе и выходе сверь свет, цвет, погоду, перспективу, масштаб, положение объектов, направление и скорость движения камеры, непрерывность звука. Не меняй время суток только во вставке. Если стык заметен, исправь его до финального рендера.
-- Для петли проверь два круга со звуком. Размещай границу внутри непрерывного движения, а не в узнаваемой стартовой точке.
+## Editing from footage
 
-## Ускоряй следующий выпуск
+- Before any generation, show a rough cut (`bun tools/montage.ts rough`) using only footage, approved music and gray cards describing missing action for its full duration. No generated concepts, UI, simulated walking or effects. Record timecodes and durations in the edit plan.
+- Wait for explicit approval of framing, scene order and pacing. Until then, change only the rough cut. Edit approval does not authorize transfer or spending.
+- Generate only missing material. Distinguish insert duration, total runtime and billable seconds, including minimum request duration and input video. Choose for motion quality and task fit, not price alone. Preserve target resolution unless there is a reason to reduce it.
+- Use the adjacent shots’ boundary frames for each insert. Check lighting, color, weather, perspective, scale, object positions, camera direction and speed, and audio continuity at both ends. Do not change time of day only in the insert. Fix visible seams before rendering.
+- Watch loops twice with sound. Place the seam inside continuous movement, away from recognizable starting poses.
 
-- До начала этапа проверь доступные команды (`bun tools/montage.ts --help`, `bun tools/providers/brioi.ts --help`), пресеты и результаты предыдущего прохода. Используй готовое, расширяй ближайший инструмент вместо создания дубля.
-- Сначала проверь замысел на контактном листе, ключевых кадрах или коротком превью. Согласуй стиль до анимации и превью до финального рендера. Нумеруй версии в `previews/` и `renders/` отдельно, не перезаписывай их.
-- Сохраняй в `edit/` проекта таймкоды, промпты, параметры и идентификаторы задач. Повторно используй результат при тех же входах и настройках. При изменении сцены пересчитывай только её и зависимые этапы. После обрыва проверь статус задачи вместо повторной оплаты.
-- Если ручная операция повторилась или стала узким местом, сохрани минимальное воспроизводимое решение: команду, пресет или проверку. Общие инструменты добавляй в репозиторий с `--help`, без данных проекта. Проверь на небольшом примере. Разовый художественный выбор оставляй в проекте.
-- После выпуска отметь в журнале, что задержало работу, что удалось переиспользовать и какое улучшение сделать первым. Если есть замеры, сравни время, число попыток и стоимость на одинаковом объёме. Не экономь за счёт пропуска проверок или согласований.
+## Make the next edit faster
 
-## Ежемесячный журнал проекта
+- Before each stage check available commands (`bun tools/montage.ts --help`, `bun tools/providers/brioi.ts --help`), presets and previous results. Reuse or extend the closest tool rather than duplicating it.
+- Test the idea on a contact sheet, keyframes or a short preview. Get style approval before animation and preview approval before the final render. Number previews and renders separately. Never overwrite versions.
+- Save timecodes, prompts, settings and task IDs in `edit/`. Reuse identical runs. Recompute only changed scenes and dependent stages. After an interruption check task status before paying again.
+- When a manual step recurs or becomes a bottleneck, save the smallest repeatable command, preset or check. Give shared tools `--help`, exclude project data and verify on a small sample. Keep one-off creative decisions in the project.
+- After release record delays, reuse and the first improvement to make. Where measured, compare time, attempts and cost for equivalent work. Never save time by skipping checks or approvals.
 
-Перед работой над `projects/<проект>/` прочитай `project.json` и `todo/YYYY-MM.md` за текущий месяц внутри проекта. Если журнала ещё нет, при первом изменении создай его: из последнего доступного месяца перенеси актуальные решения, блокировки и открытые задачи. Сошлись на предыдущем журнале, не меняя его. Для нового проекта начни с брифа.
+## Monthly project journal
 
-Обновляй журнал после каждого решения, результата проверки или смены статуса, до ответа пользователю. Используй четыре раздела:
+Before working in `projects/<project>/`, read `project.json` and the current `todo/YYYY-MM.md`. If missing, create the journal on the first change. Carry forward relevant decisions, blockers and open tasks from the latest month. Link to it without editing it. For new projects start with the brief.
 
-- **Что было** — исходное состояние и цель месяца.
-- **Сделано** — `- [x] YYYY-MM-DD` с результатом, проверкой и относительной ссылкой на материал, если он есть. Отличай превью от утверждённого финала.
-- **Блокировки** — что мешает продолжить и что снимет ограничение. Согласование оплаты и передачи материалов отмечай отдельно.
-- **Дальше** — `- [ ]` по порядку выполнения, первое доступное действие сверху. Переноси выполненное в «Сделано», а отменённое отмечай датой и причиной.
+After each decision, check or status change, update the journal before replying. Use four sections:
 
-Перед завершением проверь ссылки и актуальность следующего шага. Журналы и материалы остаются локально в `projects/`. Не записывай ключи, токены и приватные URL. Запись задачи не разрешает отправку материалов, оплату или публикацию.
+- **Starting point** — initial state and goal for the month.
+- **Done** — `- [x] YYYY-MM-DD` with result, verification and a relative link to any artifact. Distinguish previews from approved finals.
+- **Blockers** — what prevents progress and what would unblock it. Track transfer and payment approvals separately.
+- **Next** — `- [ ]` in execution order, first actionable item first. Move completed items to Done. Date cancellations and explain why.
+
+Before finishing, verify links and the next step. Keep journals and materials local under `projects/`. Never record keys, tokens or private URLs. A task entry does not authorize transfer, payment or publication.

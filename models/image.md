@@ -1,16 +1,16 @@
-# Изображения: выбор по задаче
+# Images: choose by task
 
-Назначения по [каталогу Brioi](https://brioi.com/pricing/data.json) на 2026-12-20, не результаты сравнительных тестов.
+Use cases from the [Brioi catalog](https://brioi.com/pricing/data.json) as of 2026-12-20, not comparative test results.
 
-| Задача | Кандидат | Что проверить |
+| Task | Candidate | What to check |
 |---|---|---|
-| Быстро сравнить композиции | [GPT Image 2.6 Flare](https://brioi.com/en/models/gpt-image-2-6/) `gpt-image-2.6-flare` | Один результат на запрос для оценки диапазона стоимости. |
-| Изменить конкретный объект | [GPT Image 2.6 Sunburst](https://brioi.com/en/models/gpt-image-2-6/) `gpt-image-2.6-sunburst` | Как и Flare, тарифицируется в токенах с нижней границей за запрос и потолком за изображение. |
-| Подготовить детальный кадр под кроп | [Nano Banana 3](https://brioi.com/en/models/nano-banana-3/) `nano-banana-3` | Gemini, уровни 1K/2K/4K/8K. Сверить реальный размер и мелкие детали после кропа. |
-| Повторить уже освоенное редактирование JPEG | [GPT Image 2](https://brioi.com/en/models/gpt-image-2/) `gpt-image-2` | 1K/2K/4K. Это модель команды `brioi.ts edit`; наличие тарифа другой модели не означает, что клиент умеет её вызвать. |
+| Compare compositions quickly | [GPT Image 2.6 Flare](https://brioi.com/en/models/gpt-image-2-6/) `gpt-image-2.6-flare` | Request one output per call to estimate the cost range. |
+| Change a specific object | [GPT Image 2.6 Sunburst](https://brioi.com/en/models/gpt-image-2-6/) `gpt-image-2.6-sunburst` | Like Flare, billed by token with a per-request floor and a per-image cap. |
+| Prepare a detailed frame for cropping | [Nano Banana 3](https://brioi.com/en/models/nano-banana-3/) `nano-banana-3` | Gemini, 1K/2K/4K/8K tiers. Verify actual dimensions and fine detail after cropping. |
+| Repeat a proven JPEG edit | [GPT Image 2](https://brioi.com/en/models/gpt-image-2/) `gpt-image-2` | 1K/2K/4K. Used by `brioi.ts edit`. A listed price for another model does not imply client support. |
 
-В промпте укажи область изменения, положение объекта, источник света и что сохранить вне области. Для последовательных кадров сравни взаимное расположение объектов и силуэты до анимации.
+Specify the edit region, object position, light source and what to preserve outside the region. For sequences, compare relative object positions and silhouettes before animation.
 
-## Наблюдения
+## Observations
 
-2026-12-20 · GPT Image 2 · четыре вертикальные правки 2160×3840: в одной композиции предмет оказался с другой стороны относительно исходного плана. Для отдельных концептов пригодно; для связанных планов проверять геометрию вручную. Это один набор, не оценка частоты дефектов.
+2026-12-20 · GPT Image 2 · Four portrait edits at 2160×3840. In one composition an object switched sides relative to the source shot. Suitable for standalone concepts; check geometry manually for connected shots. One set does not establish a defect rate.
