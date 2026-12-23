@@ -50,6 +50,16 @@ Stop if pressure or swap keeps rising, output stalls, or the app switches routes
 
 For a long sequence, plan short shots. Keep each accepted shot, its final frame, original audio and timecodes. Test one transition before rendering the rest. A 24 fps model output is not a reason to change the master timeline.
 
+#### Choose a two-frame bridge
+
+1. Define the missing motion, not just “image to video.” For a moving pan, require two different supplied endpoints, uninterrupted motion in one direction, matching speed at both cuts and stable geometry. Save adjacent frames to judge velocity. Distinguish the missing interval from the whole transition, which may include real footage.
+2. Try [MiniMax H3 Base FL2VA](https://huggingface.co/MiniMaxAI/MiniMax-H3) first for this case: the checkpoint explicitly takes both endpoints. Check [h3.c](https://github.com/antirez/h3.c) for `--first-frame` and `--last-frame` in one invocation, or connect both VAE anchors in [Vpipe](https://github.com/tgo-app-dev/vpipe/blob/main/docs/MINIMAX-H3.md). A fast text-only benchmark does not validate this mode.
+3. Compare LTX when the selected release and weights support two supplied images at explicit times. Verify the [interpolation command](https://github.com/dgrauet/ltx-2-mlx) against that checkpoint. A generated keyframe, a style reference or a single starting image does not constrain the exit. Do not infer LTX-2.5 support from an older CLI. Prefer LTX if it meets the constraints and wins the shot test, or if H3 exceeds the local budget.
+4. Check the frame grid. For example, h3.c rounds up to `5 + 17n` frames at 24 fps. A 73-frame clip spans 72 intervals between anchors, not 73 new timeline frames. Align anchors with the original cuts, avoid duplicate holds and check actual frame counts. Match the input aspect before encoding; the two images may be resized differently.
+5. Compare raw motion on identical endpoints, framing, duration and instructions before upscaling. Reject a dissolve, a frozen edge, warped lettering or a speed jump even if the endpoints match. Keep the original mix. Review two loops with sound. Compare Lanczos with temporal restoration on the same accepted take; reject invented texture or flicker. Report native and delivered sizes separately.
+
+For a performance estimate, state the chip, mode, dimensions, frame count, steps, precision and reuse settings. Separate download, cold load, generation and finishing. Label other workloads as references, not predictions. If no comparable measurement exists, time a short two-anchor trial and record peak memory and swap before scaling up.
+
 ### Stills and image edits
 
 - **Concepts and composition:** compare FLUX.2 klein, Z-Image or Krea 2 with the same brief and crop. Prefer [MFLUX](https://github.com/mflux-community/mflux) for a supported scripted workflow, Vpipe for native Metal, or Valtz for interactive selection. Confirm the exact model in that release.
